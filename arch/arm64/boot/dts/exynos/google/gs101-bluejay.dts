@@ -39,10 +39,17 @@
 };
 
 /*
- * The panel takes commands only: brightness and display on/off. The
- * bootloader leaves DECON0 scanning out through DSIM0, and the picture
- * stays simple-framebuffer's (decon0 is not enabled here).
+ * The display: gs-decon takes over the bootloader's pipeline from simpledrm
+ * once its module is loaded. Until then the picture stays
+ * simple-framebuffer's and the panel only takes commands.
  */
+&decon0 {
+	memory-region = <&display_pool>, <&cont_splash_mem>;
+	memory-region-names = "pool", "boot-framebuffer";
+	status = "okay";
+};
+
+/* brightness and display on/off; the bootloader runs the panel */
 &dsi0 {
 	#address-cells = <1>;
 	#size-cells = <0>;
@@ -78,6 +85,22 @@
 };
 
 &reserved_memory {
+	/*
+	 * Scanout buffers for gs-decon, as on raven: DPP0 takes 32-bit
+	 * addresses and the DPU SysMMU is bypassed. Five 1080x2400 XRGB8888
+	 * buffers; reusable while unused. The range holds the retained
+	 * firmware buffers and the Wi-Fi pool below, which the allocation
+	 * goes around.
+	 */
+	display_pool: display-pool {
+		compatible = "shared-dma-pool";
+		reusable;
+		size = <0x3200000>;
+		alignment = <0x0 0x200000>;
+		/* Not in 3.75-4 GiB: on raven DPP0's reads from there hung */
+		alloc-ranges = <0x0 0xa0000000 0x40000000>;
+	};
+
 	/* The shared dashed debug-info reservation already excludes this page. */
 
 	/*
@@ -174,4 +197,17 @@
 		reg = <0x0 0xfd90c000 0x00001000>;
 		no-map;
 	};
+};
+
+/*
+ * The framebuffer's vci and vddi supplies. simpledrm holds them and
+ * releases them when gs-decon takes the display over; on raven the panel
+ * then lost power and DECON stalled on its first flip. Keep them on.
+ */
+&s2mpg10_ldo22m {
+	regulator-always-on;
+};
+
+&s2mpg11_bucka {
+	regulator-always-on;
 };
