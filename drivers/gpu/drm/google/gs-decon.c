@@ -259,9 +259,33 @@ static const struct drm_display_mode hk3_decon_modes[] = {
 	HK3_DECON_MODE(120),
 };
 
+/*
+ * The Pixel 6a's S6E3FC3 at 1080x2400, from Google's
+ * panel-samsung-s6e3fc3_6a.c: 60 Hz only.
+ */
+static const struct drm_display_mode bluejay_decon_modes[] = {
+	{
+		.clock = (1080 + 32 + 12 + 26) * (2400 + 12 + 4 + 26) * 60 / 1000,
+		.hdisplay = 1080,
+		.hsync_start = 1080 + 32,
+		.hsync_end = 1080 + 32 + 12,
+		.htotal = 1080 + 32 + 12 + 26,
+		.vdisplay = 2400,
+		.vsync_start = 2400 + 12,
+		.vsync_end = 2400 + 12 + 4,
+		.vtotal = 2400 + 12 + 4 + 26,
+		.width_mm = 64,
+		.height_mm = 142,
+		.type = DRM_MODE_TYPE_DRIVER,
+	},
+};
+
 struct gs_decon_soc_data {
 	const struct drm_display_mode *modes;
 	unsigned int num_modes;
+	/* a second panel on the same SoC, picked by the bootloader's scanout size */
+	const struct drm_display_mode *alt_modes;
+	unsigned int num_alt_modes;
 	u32 image_size_reg;
 	u32 source_offset_reg;
 	u32 shadow_update_mask;
@@ -291,6 +315,9 @@ static const struct gs_decon_soc_data gs201_decon_data = {
 static const struct gs_decon_soc_data gs101_decon_data = {
 	.modes = gs_decon_modes,
 	.num_modes = ARRAY_SIZE(gs_decon_modes),
+	/* bluejay: built and never run on a phone */
+	.alt_modes = bluejay_decon_modes,
+	.num_alt_modes = ARRAY_SIZE(bluejay_decon_modes),
 	.image_size_reg = RDMA_IMG_SIZE,
 	.source_offset_reg = RDMA_SRC_OFFSET,
 	.shadow_update_mask = SHD_REG_UP_REQ_FLIP(SHD_REG_UP_REQ_ALL_WIN),
@@ -334,6 +361,9 @@ struct gs_decon {
 
 	struct device *dev;
 	const struct gs_decon_soc_data *soc;
+	/* the SoC's mode set that matches the bootloader's scanout size */
+	const struct drm_display_mode *modes;
+	unsigned int num_modes;
 	void __iomem *regs;
 	void __iomem *dma;
 	int irq_fs;
@@ -477,8 +507,14 @@ static int gs_decon_check_boot_state(struct gs_decon *dc)
 	}
 	/* the source width is the stride in pixels */
 	dc->pitch = source_width * 4;
-	if (dc->width != dc->soc->modes[0].hdisplay ||
-	    dc->height != dc->soc->modes[0].vdisplay ||
+	if (dc->soc->num_alt_modes &&
+	    dc->width == dc->soc->alt_modes[0].hdisplay &&
+	    dc->height == dc->soc->alt_modes[0].vdisplay) {
+		dc->modes = dc->soc->alt_modes;
+		dc->num_modes = dc->soc->num_alt_modes;
+	}
+	if (dc->width != dc->modes[0].hdisplay ||
+	    dc->height != dc->modes[0].vdisplay ||
 	    source_height != dc->height || dc->pitch < dc->width * 4) {
 		dev_err(dc->dev, "unexpected scanout size %ux%u (source %ux%u)\n",
 			dc->width, dc->height, source_width, source_height);
@@ -895,10 +931,10 @@ static unsigned int gs_decon_mode_hz(struct gs_decon *dc,
 {
 	int i;
 
-	for (i = 0; i < dc->soc->num_modes; i++)
-		if (drm_mode_equal(mode, &dc->soc->modes[i]) &&
-		    drm_mode_vrefresh(&dc->soc->modes[i]) <= dc->max_hz)
-			return drm_mode_vrefresh(&dc->soc->modes[i]);
+	for (i = 0; i < dc->num_modes; i++)
+		if (drm_mode_equal(mode, &dc->modes[i]) &&
+		    drm_mode_vrefresh(&dc->modes[i]) <= dc->max_hz)
+			return drm_mode_vrefresh(&dc->modes[i]);
 
 	return 0;
 }
@@ -1131,13 +1167,13 @@ static int gs_decon_connector_get_modes(struct drm_connector *connector)
 	struct gs_decon *dc = drm_to_decon(connector->dev);
 	int i, count = 0;
 
-	for (i = 0; i < dc->soc->num_modes; i++) {
-		unsigned int hz = drm_mode_vrefresh(&dc->soc->modes[i]);
+	for (i = 0; i < dc->num_modes; i++) {
+		unsigned int hz = drm_mode_vrefresh(&dc->modes[i]);
 		struct drm_display_mode *mode;
 
 		if (hz > dc->max_hz)
 			continue;
-		mode = drm_mode_duplicate(connector->dev, &dc->soc->modes[i]);
+		mode = drm_mode_duplicate(connector->dev, &dc->modes[i]);
 		if (!mode)
 			break;
 		if (hz == dc->max_hz)
@@ -1146,8 +1182,8 @@ static int gs_decon_connector_get_modes(struct drm_connector *connector)
 		drm_mode_probed_add(connector, mode);
 		count++;
 	}
-	connector->display_info.width_mm = dc->soc->modes[0].width_mm;
-	connector->display_info.height_mm = dc->soc->modes[0].height_mm;
+	connector->display_info.width_mm = dc->modes[0].width_mm;
+	connector->display_info.height_mm = dc->modes[0].height_mm;
 
 	return count;
 }
@@ -1437,6 +1473,8 @@ static int gs_decon_probe(struct platform_device *pdev)
 	dc->soc = device_get_match_data(dev);
 	if (!dc->soc)
 		return -ENODEV;
+	dc->modes = dc->soc->modes;
+	dc->num_modes = dc->soc->num_modes;
 	dc->hz = GS_DECON_BOOT_HZ;
 	dc->max_hz = GS_DECON_BOOT_HZ;
 	spin_lock_init(&dc->lock);
