@@ -38,6 +38,28 @@
 	status = "okay";
 };
 
+/*
+ * The panel takes commands only: brightness and display on/off. The
+ * bootloader leaves DECON0 scanning out through DSIM0, and the picture
+ * stays simple-framebuffer's (decon0 is not enabled here).
+ */
+&dsi0 {
+	#address-cells = <1>;
+	#size-cells = <0>;
+	status = "okay";
+
+	panel@0 {
+		compatible = "samsung,s6e3fc3-6a";
+		reg = <0>;
+		/* high = running; the bootloader leaves it high */
+		reset-gpios = <&gpp24 1 GPIO_ACTIVE_LOW>;
+		/* Google's bluejay tree gives the panel vci only, no vddi */
+		vci-supply = <&s2mpg10_ldo22m>;
+		width-mm = <64>;
+		height-mm = <142>;
+	};
+};
+
 &framebuffer0 {
 	width = <1080>;
 	height = <2400>;
