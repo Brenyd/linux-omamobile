@@ -1058,7 +1058,8 @@ config DRM_PANEL_SAMSUNG_S6E3FC3
 	help
 	  Say Y or M here if you want to enable support for the Samsung
 	  S6E3FC3 DDIC and its P10 1080x2400 command-mode AMOLED panel,
-	  found in the Google Pixel 7. The driver can take over a panel the
+	  found in the Google Pixel 7, and the variants in the Google Pixel 6a
+	  and the Samsung Galaxy S20 FE. The driver can take over a panel the
 	  bootloader left running and exposes its brightness as a backlight
 	  device.
 
